@@ -1,0 +1,53 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function currentUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && currentUserRole() in ['admin', 'superadmin'];
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && currentUserRole() == 'superadmin';
+    }
+
+    // Public catalog; admins & superadmins can create/update/delete products
+    match /products/{productId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // User profiles:
+    // - Anyone registering can only create their own profile with role == 'user'
+    // - Users can read/edit their own profile without changing their role
+    // - Admins can read all user profiles; only Superadmin can change any user's role
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == 'user';
+      allow update: if isSuperAdmin()
+        || (isSignedIn()
+          && request.auth.uid == userId
+          && request.resource.data.role == resource.data.role);
+      allow delete: if isSuperAdmin();
+    }
+
+    // Orders:
+    // - Anyone (guest or signed-in) can place an order
+    // - Customers can read their own orders; admins & superadmins can read/update all orders
+    match /orders/{orderId} {
+      allow create: if true;
+      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow update: if isAdmin();
+      allow delete: if isSuperAdmin();
+    }
+  }
+}
